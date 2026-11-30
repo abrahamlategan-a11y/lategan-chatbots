@@ -636,6 +636,14 @@ body{background:linear-gradient(180deg,#e8f9f1,#fffefa 58%)}.top{background:tran
 #hostSignIn button{width:100%;min-height:44px;margin-top:12px}
 #hostSignInError{color:var(--red);min-height:1.2em}
 #hostActions{margin-left:auto}
+
+#managePlayersDialog{width:min(560px,calc(100% - 28px));max-height:min(78vh,680px);border:1px solid var(--line);border-radius:18px;padding:18px;color:var(--ink,#14213d);background:#fff}
+#managePlayersDialog::backdrop{background:#17255480}
+#managePlayersDialog h2{margin:0}
+.manage-player-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}
+.manage-player-row .btn{min-height:38px}
+#managePlayersMessage{color:var(--muted);min-height:1.4em}
+#managePlayersReady{margin-top:10px}
 </style>
 </head>
 <body>
@@ -748,7 +756,7 @@ body{background:linear-gradient(180deg,#e8f9f1,#fffefa 58%)}.top{background:tran
           </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:18px">
-          <div class="panel"><div class="ph"><h3>Leaderboard</h3><span id="roundStatus" class="publictag">Lobby</span></div><div class="pb"><div id="teacherPlayers"></div></div></div>
+          <div class="panel"><div class="ph"><h3>Leaderboard</h3><div class="controls"><span id="roundStatus" class="publictag">Lobby</span><button class="btn" type="button" id="managePlayers">Manage players</button></div></div><div class="pb"><div id="teacherPlayers"></div></div></div>
           <div class="panel finalboard" id="teacherFinish"><div class="ph"><h3>🏆 Final standings</h3></div><div class="pb" id="teacherPodium"></div></div>
         </div>
       </div>
@@ -819,8 +827,16 @@ body{background:linear-gradient(180deg,#e8f9f1,#fffefa 58%)}.top{background:tran
     <h2>Choose the next square</h2>
     <p id="roundReadyText">Everyone is finished. Reveal the next coordinate when you're ready.</p>
     <button class="btn primary" id="continueRound" style="width:100%;padding:13px">Reveal next square</button>
+    <button class="btn" type="button" id="managePlayersReady">Manage players</button>
   </div>
 </div>
+
+<dialog id="managePlayersDialog" aria-labelledby="managePlayersTitle">
+  <div class="ph"><h2 id="managePlayersTitle">Manage players</h2><form method="dialog"><button class="btn" type="submit">Done</button></form></div>
+  <p>Skip clears this round’s action. The player stays in for the next round.</p>
+  <div id="managePlayersList"></div>
+  <p id="managePlayersMessage" role="status"></p>
+</dialog>
 
 <div class="coord-reveal-overlay" id="coordReveal">
   <div class="coord-reveal-card">
@@ -1491,6 +1507,7 @@ async function deleteSavedGame(gameId,name){
 }
 
 function renderTeacher(){
+  if($("managePlayersDialog").open)renderManagePlayers();
   if(!state?.game){
     $("teacherNoGame").style.display="block";$("teacherGame").style.display="none";
     $("roundReady").classList.remove("show");$("finalOverlay").classList.remove("show");
@@ -1855,17 +1872,21 @@ function clearStudentGame(message=""){
 }
 
 async function load(){
+  if(teacherMode&&playerActionPending)return;
   if(guestHost && (!hostCode || hostLoading))return;
   if(guestHost)hostLoading=true;
   try{
     if(teacherMode){
+      const rosterVersion=playerActionVersion;
       const fresh=await post({action:"pirate_teacher_active",teacher_code:teacherCode});
+      if(rosterVersion!==playerActionVersion)return;
       if(guestHost){
         sessionStorage.setItem(hostSessionKey,hostCode);
         $("hostSignIn").hidden=true;
         $("hostActions").hidden=false;
         $("teacherView").style.display="block";
       }
+      if(playerActionPending)return;
       savedGames=fresh?.saved_games||[];
 
       if(advancingRound && fresh?.game){
@@ -1942,16 +1963,59 @@ $("startGame").onclick=async()=>{
 
 $("teacherFull").onclick=toggleTeacherFullscreen;
 $("teacherFullLobby").onclick=toggleTeacherFullscreen;
-async function skipPlayer(id,name){
-  if(!confirm(`Skip ${name} for this round? Their unfinished action will be cleared, but they stay in the game.`))return;
-  state=await post({action:"pirate_teacher_skip_player",teacher_code:teacherCode,game_id:state.game.id,player_id:id,player_name:name});
-  renderTeacher();
+let playerActionPending=false, playerActionVersion=0;
+let rosterView="";
+function renderManagePlayers(){
+  const game=state?.game;
+  const players=game&&game.status!=="finished"?state.players||[]:[];
+  const queue=state?.action_queue;
+  const canSkip=player=>game.status==="running"
+    ?player.busy||[queue?.current,...(queue?.queued||[])].some(action=>Number(action?.player_id)===Number(player.id))
+    :game.status==="choosing"&&Number(game.chooser_player_id)===Number(player.id);
+  const roster=players.map(player=>[player.id,player.name,canSkip(player)]);
+  const view=JSON.stringify([game?.id,roster,playerActionPending]);
+  if(view===rosterView)return;
+  rosterView=view;
+  $("managePlayersList").innerHTML=roster.map(([id,name,skip])=>`
+    <div class="manage-player-row">
+      <strong>${esc(name)}</strong>
+      <div class="controls">
+        <button class="btn" type="button" data-player="${Number(id)}" data-action="skip" ${!skip||playerActionPending?"disabled":""}>Skip round</button>
+        <button class="btn danger" type="button" data-player="${Number(id)}" data-action="remove" ${playerActionPending?"disabled":""}>Remove</button>
+      </div>
+    </div>`).join("")||'<div class="wait">No active players.</div>';
 }
-async function removePlayer(id,name){
-  if(!confirm(`Remove ${name} from this game? Use this if they have left or their device is unavailable.`))return;
-  state=await post({action:"pirate_teacher_remove_player",teacher_code:teacherCode,game_id:state.game.id,player_id:id,player_name:name});
-  renderTeacher();
+function openManagePlayers(){
+  $("managePlayersMessage").textContent="";
+  renderManagePlayers();
+  $("managePlayersDialog").showModal();
 }
+$("managePlayers").onclick=openManagePlayers;
+$("managePlayersReady").onclick=openManagePlayers;
+$("managePlayersList").onclick=async event=>{
+  const button=event.target.closest("button[data-player]");
+  if(!button||playerActionPending)return;
+  const player=state?.players?.find(p=>Number(p.id)===Number(button.dataset.player));
+  const game=state?.game;
+  if(!player||!game)return;
+  const remove=button.dataset.action==="remove";
+  if(remove&&!confirm(`Remove ${player.name} from this game?`))return;
+  playerActionPending=true;
+  playerActionVersion++;
+  $("managePlayersMessage").textContent="";
+  renderManagePlayers();
+  try{
+    const action=remove?"pirate_teacher_remove_player":"pirate_teacher_skip_player";
+    const result=await post({action,teacher_code:teacherCode,game_id:game.id,round_number:game.round_number,player_id:player.id,player_name:player.name});
+    if(state?.game?.id===game.id)state=result;
+    $("managePlayersMessage").textContent=remove?`${player.name} was removed.`:`${player.name} will rejoin play next round.`;
+  }catch(error){
+    $("managePlayersMessage").textContent=error.message;
+  }finally{
+    playerActionPending=false;
+    renderTeacher();
+  }
+};
 
 $("continueRound").onclick=async()=>{
   if(advancingRound||!state?.game)return;
@@ -2190,4 +2254,5 @@ load();setInterval(load,teacherMode?650:900);
 </script>
 </body>
 </html>
+
 

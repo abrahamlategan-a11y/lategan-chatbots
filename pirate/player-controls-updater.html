@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en-AU"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pirate player controls updater</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f5;color:#16352e;font:1rem/1.5 system-ui,sans-serif}
+main{max-width:790px;margin:2rem auto;padding:0 1rem}h1{margin-bottom:.4rem}
+section{margin:1rem 0;padding:1.1rem;background:#fff;border:1px solid #cde0d9;border-radius:14px}
+h2{font-size:1.2rem;margin:0 0 .7rem}label{display:block;font-weight:650}
+textarea,input{display:block;width:100%;margin:.35rem 0 .75rem;padding:.6rem;border:1px solid #a8beb7;border-radius:.4rem;font:1rem monospace}
+textarea{min-height:8rem}button{font:inherit;padding:.55rem .8rem;background:#155745;color:#fff;border:0;border-radius:.5rem;cursor:pointer}
+[hidden]{display:none!important}button:disabled{opacity:.5;cursor:default}a{color:#155745}
+</style>
+<main><h1>Pirate player controls updater</h1>
+<section>
+<p>Copy the current <strong>lategan-chatbot → Edit code → worker.js</strong> from Cloudflare into this box. Select <strong>Update player controls</strong>, then <strong>Copy updated Worker</strong>. Paste it into the Cloudflare editor and select <strong>Deploy</strong>.</p>
+<label for="source">Current Worker code</label>
+<textarea id="source" spellcheck="false" autocomplete="off"></textarea>
+<button id="patch" type="button">Update player controls</button>
+<button id="copy" type="button" disabled>Copy updated Worker</button>
+<p id="status" role="status"></p>
+<textarea id="output" aria-label="Updated Worker code" readonly hidden></textarea>
+</section></main>
+<script>
+function patchWorker(source) {
+  const newline=source.includes("\r\n")?"\r\n":"\n";
+  let code=source.replace(/\r\n/g,"\n");
+  const marker="const skippedActions=await env.DB.prepare(";
+  if(code.includes(marker))return source;
+  function patchOnce(oldText,newText) {
+    if(code.split(oldText).length!==2)throw Error("This Worker does not match the expected Pirate code. Paste the full deployed worker.js.");
+    code=code.replace(oldText,()=>newText);
+  }
+  const skip="        await pirateClearPlayerFromRound(env,gameId,playerId,false);";
+  patchOnce(skip,`        if (!["running","choosing"].includes(game.status) ||
+            (body.round_number!=null && Number(body.round_number)!==Number(game.round_number))) {
+          return json({error:"That round has ended. The player can take their next turn."},409);
+        }
+`+skip);
+  const start="async function pirateClearPlayerFromRound(env,gameId,playerId,remove=false){";
+  const end="async function pirateStartNextRound";
+  if(code.split(start).length!==2 || code.split(end).length!==2)throw Error("Could not find the Pirate player handler.");
+  const startIndex=code.indexOf(start),endIndex=code.indexOf(end,startIndex);
+  let helper=code.slice(startIndex,endIndex);
+  helper=helper.replace("  if(!player)return;",`  if(!player||Number(player.active)!==1)return;
+
+  // Resolving these rows prevents the host poll from recreating a skipped task.
+  const skippedActions=await env.DB.prepare(\`
+    UPDATE pirate_action_queue
+    SET status='resolved',result_text='Player skipped this round',resolved_at=CURRENT_TIMESTAMP
+    WHERE game_id=? AND player_id=?
+      AND round_number=(SELECT COALESCE(round_number,0) FROM pirate_games WHERE id=?)
+      AND status IN ('queued','active','awaiting_defense')
+    RETURNING id
+  \`).bind(gameId,playerId,gameId).all();
+  for(const action of skippedActions.results||[]){
+    await pirateRemoveQueueTasks(env,gameId,action.id);
+  }`);
+  if(!helper.includes(marker))throw Error("Could not update the Pirate action queue.");
+  helper=helper.replace("status IN ('pending','processing')","status='pending'")
+    .replace("WHERE id=?\`).bind(id).run();","WHERE id=? AND status='pending'\`).bind(id).run();")
+    .replace("WHERE id=?\`)\n    .bind(remove?0:1,playerId)","WHERE id=? AND active=1\`)\n    .bind(remove?0:1,playerId)");
+  return (code.slice(0,startIndex)+helper+code.slice(endIndex)).replace(/\n/g,newline);
+}
+const $ = id => document.getElementById(id);
+$("patch").onclick = () => {
+  $("copy").disabled = $("output").hidden = true;
+  $("output").value = "";
+  try {
+    const code = patchWorker($("source").value);
+    $("output").value = code;
+    $("copy").disabled = $("output").hidden = false;
+    $("status").textContent = code === $("source").value ? "Pirate player controls are already in this Worker." : "Updated Worker ready to copy.";
+  } catch (error) {
+    $("status").textContent = error.message;
+  }
+};
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($("output").value);
+    $("status").textContent = "Updated Worker copied.";
+  } catch {
+    $("output").focus();
+    $("output").select();
+    $("status").textContent = "Press Ctrl+C or Command+C to copy.";
+  }
+};
+</script>
