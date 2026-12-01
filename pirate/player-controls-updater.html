@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en-AU"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pirate player controls updater</title>
+<title>Pirate performance and player controls updater</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f6f5;color:#16352e;font:1rem/1.5 system-ui,sans-serif}
 main{max-width:790px;margin:2rem auto;padding:0 1rem}h1{margin-bottom:.4rem}
@@ -10,12 +10,12 @@ textarea,input{display:block;width:100%;margin:.35rem 0 .75rem;padding:.6rem;bor
 textarea{min-height:8rem}button{font:inherit;padding:.55rem .8rem;background:#155745;color:#fff;border:0;border-radius:.5rem;cursor:pointer}
 [hidden]{display:none!important}button:disabled{opacity:.5;cursor:default}a{color:#155745}
 </style>
-<main><h1>Pirate player controls updater</h1>
+<main><h1>Pirate performance and player controls updater</h1>
 <section>
-<p>Copy the current <strong>lategan-chatbot → Edit code → worker.js</strong> from Cloudflare into this box. Select <strong>Update player controls</strong>, then <strong>Copy updated Worker</strong>. Paste it into the Cloudflare editor and select <strong>Deploy</strong>.</p>
+<p>Copy the current <strong>lategan-chatbot → Edit code → worker.js</strong> from Cloudflare into this box. Select <strong>Update Pirate Worker</strong>, then <strong>Copy updated Worker</strong>. Paste it into the Cloudflare editor and select <strong>Deploy</strong>.</p>
 <label for="source">Current Worker code</label>
 <textarea id="source" spellcheck="false" autocomplete="off"></textarea>
-<button id="patch" type="button">Update player controls</button>
+<button id="patch" type="button">Update Pirate Worker</button>
 <button id="copy" type="button" disabled>Copy updated Worker</button>
 <p id="status" role="status"></p>
 <textarea id="output" aria-label="Updated Worker code" readonly hidden></textarea>
@@ -61,15 +61,57 @@ function patchWorker(source) {
     .replace("WHERE id=?\`)\n    .bind(remove?0:1,playerId)","WHERE id=? AND active=1\`)\n    .bind(remove?0:1,playerId)");
   return (code.slice(0,startIndex)+helper+code.slice(endIndex)).replace(/\n/g,newline);
 }
+function patchStudentPolling(source) {
+  const newline=source.includes("\r\n")?"\r\n":"\n";
+  let code=source.replace(/\r\n/g,"\n");
+  if(code.includes("if(!polledPlayer){"))return source;
+  function replace(oldText,newText) {
+    const start=code.indexOf(oldText);
+    if(start<0||code.indexOf(oldText,start+oldText.length)!==-1)throw Error("Could not match Pirate polling in the deployed Worker.");
+    code=code.slice(0,start)+newText+code.slice(start+oldText.length);
+  }
+  replace(
+`        const gameExists=await env.DB.prepare(\`SELECT id FROM pirate_games WHERE id=?\`).bind(player.game_id).first();
+        if(!gameExists)return json({ended:true,game:null});
+        await pirateMaybeAdvance(env,player.game_id);
+        // Polling is read-only: it must never decide a round is complete.
+        return json(await piratePlayerState(env,player.game_id,player.id));`,
+`        return json(await piratePlayerState(env,player.game_id,player.id,player));`);
+  const start=code.indexOf("async function piratePlayerState(env,gameId,playerId){");
+  const end=code.indexOf("  const size=Number(g.board_size||7)",start);
+  if(start<0||end<0)throw Error("Could not find the Pirate player state handler.");
+  code=code.slice(0,start)+
+`async function piratePlayerState(env,gameId,playerId,polledPlayer=null){
+  let g=await env.DB.prepare(\`SELECT * FROM pirate_games WHERE id=?\`).bind(gameId).first();
+  if(!g)return {game:null};
+  // Keep automatic lobby start and legacy recovery. Ordinary student polls only read.
+  if(polledPlayer&&((g.status==="lobby"&&g.round_started_at&&Date.parse(g.round_started_at)<=Date.now())||
+     g.status==="choosing"||g.status==="ready_chosen")){
+    await pirateMaybeAdvance(env,gameId);
+    g=await env.DB.prepare(\`SELECT * FROM pirate_games WHERE id=?\`).bind(gameId).first();
+    if(!g)return {game:null};
+    polledPlayer=null;
+  }
+  // The host and actions repair the queue. Do not repeat that work on every device.
+  if(!polledPlayer){
+    await pirateHealQueue(env,gameId);
+  }
+  const p=polledPlayer||await env.DB.prepare(\`SELECT * FROM pirate_players WHERE id=? AND game_id=? AND active=1\`).bind(playerId,gameId).first();
+  if(!p)return {game:null};
+
+`+code.slice(end);
+  return code.replace(/\n/g,newline);
+}
+
 const $ = id => document.getElementById(id);
 $("patch").onclick = () => {
   $("copy").disabled = $("output").hidden = true;
   $("output").value = "";
   try {
-    const code = patchWorker($("source").value);
+    const code = patchStudentPolling(patchWorker($("source").value));
     $("output").value = code;
     $("copy").disabled = $("output").hidden = false;
-    $("status").textContent = code === $("source").value ? "Pirate player controls are already in this Worker." : "Updated Worker ready to copy.";
+    $("status").textContent = code === $("source").value ? "Both Pirate updates are already in this Worker." : "Updated Worker ready to copy.";
   } catch (error) {
     $("status").textContent = error.message;
   }
@@ -85,3 +127,4 @@ $("copy").onclick = async () => {
   }
 };
 </script>
+
