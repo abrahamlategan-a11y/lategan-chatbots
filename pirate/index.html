@@ -240,7 +240,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1280px;m
    v24 teacher screen — sketch-led classroom layout
    ========================================================= */
 .teacher-stage{
-  grid-template-columns:minmax(0,1fr) 285px !important;
+  grid-template-columns:minmax(0,1fr) clamp(290px,29vw,375px) !important;
   gap:14px !important;
   align-items:start;
 }
@@ -450,32 +450,32 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1280px;m
 .teacher-stage > div:last-child .panel:first-child .pb{padding:5px 12px 10px}
 #teacherPlayers .leader-row{
   display:grid;
-  grid-template-columns:26px minmax(0,1fr) auto;
-  gap:7px;
+  grid-template-columns:30px minmax(0,1fr) auto;
+  gap:10px;
   align-items:center;
-  padding:8px 0;
+  padding:5px 0;
   border-bottom:1px solid var(--line);
 }
 #teacherPlayers .leader-row:last-child{border-bottom:0}
 .leader-rank{
-  width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#edf2ef;font-size:10px;font-weight:950
+  width:29px;height:29px;border-radius:50%;display:grid;place-items:center;background:#edf2ef;color:#1a3028;font-size:13px;font-weight:900
 }
 #teacherPlayers .leader-row:nth-child(1) .leader-rank{background:#f4dd91}
 #teacherPlayers .leader-row:nth-child(2) .leader-rank{background:#e4e6e5}
 #teacherPlayers .leader-row:nth-child(3) .leader-rank{background:#e8c8a1}
 .leader-name{
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:950
+  font-size:clamp(1rem,1.65vw,1.45rem);font-weight:850;line-height:1.2;overflow-wrap:anywhere;color:#142820
 }
-.leader-sub{
-  margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:var(--muted)
+.leader-cash{
+  font-size:clamp(1.15rem,1.9vw,1.65rem);font-weight:900;color:#173b30;white-space:nowrap;font-variant-numeric:tabular-nums
 }
-.leader-total{
-  font-size:13px;font-weight:950;color:var(--deep);white-space:nowrap
+#cashLeaderboardTitle{
+  font-size:clamp(1.1rem,1.8vw,1.5rem);
 }
 
 :fullscreen .teacher-stage{
   height:calc(100vh - 76px);
-  grid-template-columns:minmax(0,1fr) 275px !important;
+  grid-template-columns:minmax(0,1fr) clamp(290px,29vw,375px) !important;
   gap:10px !important;
 }
 :fullscreen #boardPanel{gap:10px}
@@ -491,7 +491,7 @@ button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1280px;m
   .carousel-wrap{grid-template-columns:minmax(120px,.55fr) minmax(330px,1.7fr) minmax(120px,.55fr)}
 }
 @media(max-width:900px){
-  .teacher-stage{grid-template-columns:1fr !important}
+  .teacher-stage,:fullscreen .teacher-stage{grid-template-columns:1fr !important}
   .carousel-wrap{grid-template-columns:1fr}
   #carouselPrev,#carouselNext{display:none}
   .teacher-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -756,7 +756,7 @@ body{background:linear-gradient(180deg,#e8f9f1,#fffefa 58%)}.top{background:tran
           </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:18px">
-          <div class="panel"><div class="ph"><h3>Leaderboard</h3><div class="controls"><span id="roundStatus" class="publictag">Lobby</span><button class="btn" type="button" id="managePlayers">Manage players</button></div></div><div class="pb"><div id="teacherPlayers"></div></div></div>
+          <div class="panel"><div class="ph"><h3 id="cashLeaderboardTitle">Cash leaderboard</h3><div class="controls"><span id="roundStatus" class="publictag">Lobby</span><button class="btn" type="button" id="managePlayers">Manage players</button></div></div><div class="pb"><div id="teacherPlayers"></div></div></div>
           <div class="panel finalboard" id="teacherFinish"><div class="ph"><h3>🏆 Final standings</h3></div><div class="pb" id="teacherPodium"></div></div>
         </div>
       </div>
@@ -1565,12 +1565,12 @@ function renderTeacher(){
   $("teacherRoundInfo").textContent=`${g.round_number||0}`;
   $("teacherRoundSub").textContent=`${(g.difficulty||"").toUpperCase()} · ${players.length} players`;
 
-  const leaderboardPlayers=[...players].sort((a,b)=>(Number(b.total)||0)-(Number(a.total)||0)||String(a.name).localeCompare(String(b.name)));
+  const leaderboardPlayers=[...players].sort((a,b)=>(Number(b.cash)||0)-(Number(a.cash)||0)||String(a.name).localeCompare(String(b.name)));
   $("teacherPlayers").innerHTML=leaderboardPlayers.length?leaderboardPlayers.map((pl,i)=>`
     <div class="leader-row">
       <div class="leader-rank">${i+1}</div>
-      <div><div class="leader-name">${pl.name}</div><div class="leader-sub">Cash ${money(pl.cash)} · Bank ${money(pl.bank)}</div></div>
-      <div class="leader-total">${money(pl.total)}</div>
+      <div class="leader-name">${esc(pl.name)}</div>
+      <div class="leader-cash">${money(pl.cash)}</div>
     </div>`).join(""):'<div class="wait">No players yet.</div>';
 
   const aq=state.action_queue||{current:null,queued:[]};
@@ -2286,6 +2286,7 @@ setTimeout(pollPirate,Math.random()*850);
 </script>
 </body>
 </html>
+
 
 
 
