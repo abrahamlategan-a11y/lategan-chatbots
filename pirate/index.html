@@ -775,6 +775,7 @@ body{background:linear-gradient(180deg,#e8f9f1,#fffefa 58%)}.top{background:tran
             <div class="stat"><div class="lab">Mirror</div><div class="val" id="mirror">0</div></div>
           </div>
           <div id="studentNotice" class="setupbox"></div>
+          <p id="pirateConnection" class="setupbox" role="status" hidden></p>
           <div id="actionArea"></div><div id="trayWrap" style="display:none"><div style="display:flex;justify-content:space-between;align-items:center;margin:12px 0 7px"><strong style="font-size:12px">Tile tray</strong><span id="placedCount" style="font-size:11px;color:var(--muted);font-weight:850">0 placed</span></div><div class="tray" id="tileTray"></div></div>
         </div>
         <div class="boardwrap"><div id="chooseBanner" class="choose-banner">🎯 Choose the next square — tap any unused square on your grid.</div><div class="board" id="playerBoard"></div></div>
@@ -899,14 +900,29 @@ if(!teacherMode&&studentCode){
   $("joinHelp").textContent="Enter the game code and your first name. If you opened Pirate from the Student Hub, your registered name is used automatically.";
 }
 
+let piratePollFailures=0, pirateRetryAt=0;
+const pirateBusyMessage="Pirate is temporarily busy. Your board will reconnect automatically.";
+function setPirateConnection(message){
+  const notice=$("pirateConnection");
+  notice.textContent=message;
+  notice.hidden=!message;
+}
 async function post(p){
+  if(Date.now()<pirateRetryAt)throw Object.assign(new Error(pirateBusyMessage),{overloaded:true});
   if(guestHost && Object.hasOwn(p,"teacher_code")){
     const {teacher_code,...request}=p;
     p={...request,pirate_host_code:hostCode};
   }
   const r=await fetch(API,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok)throw Object.assign(new Error(d.error||"Something went wrong."),{status:r.status});
+  if(!r.ok){
+    const overloaded=r.status===429||/D1 DB is overloaded|too many resources consumed/i.test(d.error||"");
+    if(overloaded){
+      pirateRetryAt=Date.now()+3500+Math.random()*3000;
+      if(!teacherMode&&token)setPirateConnection(pirateBusyMessage);
+    }
+    throw Object.assign(new Error(overloaded?pirateBusyMessage:d.error||"Something went wrong."),{status:r.status,overloaded});
+  }
   return d;
 }
 
@@ -1864,7 +1880,7 @@ function renderAction(){
 function clearStudentGame(message=""){
   token="";
   sessionStorage.removeItem("pirate_join_token");
-  state=null;lastFeedback=null;clearMathTimer();hideModal();
+  state=null;lastFeedback=null;setPirateConnection("");clearMathTimer();hideModal();
   $("playerView").style.display="none";
   $("joinView").style.display="block";
   $("joinError").textContent=message;
@@ -1876,9 +1892,11 @@ async function load(){
   if(guestHost && (!hostCode || hostLoading))return;
   if(guestHost)hostLoading=true;
   try{
+    if(Date.now()<pirateRetryAt)return;
     if(teacherMode){
       const rosterVersion=playerActionVersion;
       const fresh=await post({action:"pirate_teacher_active",teacher_code:teacherCode});
+      piratePollFailures=0;
       if(rosterVersion!==playerActionVersion)return;
       if(guestHost){
         sessionStorage.setItem(hostSessionKey,hostCode);
@@ -1907,6 +1925,8 @@ async function load(){
       const requestVersion=studentStateVersion;
       try{
         const fresh=await post({action:"pirate_player_state",join_token:token});
+        piratePollFailures=0;
+        setPirateConnection("");
         if(requestVersion!==studentStateVersion)return;
         if(seq<studentLastAppliedPoll)return;
         studentLastAppliedPoll=seq;
@@ -1923,6 +1943,8 @@ async function load(){
       }
     }
   }catch(e){
+    piratePollFailures=Math.min(piratePollFailures+1,3);
+    if(e.overloaded&&(!guestHost||$("teacherView").style.display!=="none"))return;
     if(guestHost && (e.status===401 || $("teacherView").style.display==="none")){
       const message=e.message==="Unknown action."?"Pirate hosting needs the Worker update.":e.status===401?"That host code wasn’t recognised.":e.message;
       showHostSignIn(message);
@@ -2205,7 +2227,7 @@ async function clickRoundCoord(coord,cell){
     renderPlayer();
   }catch(e){
     console.error(e);
-    lastFeedback={correct:false,kind:"coord",message:e.message||"That tap did not register. Try again."};
+    lastFeedback=e.overloaded?null:{correct:false,kind:"coord",message:e.message||"That tap did not register. Try again."};
     renderPlayer();
   }finally{
     coordSubmitting=false;
@@ -2250,9 +2272,20 @@ async function chooseCoord(coord,cell){
   }
 }
 
-load();setInterval(load,teacherMode?650:900);
+// Jitter keeps a class that joined together from polling D1 in lockstep.
+async function pollPirate(){
+  try{await load()}
+  finally{
+    const normal=document.hidden?7500:teacherMode?1700:2550;
+    const backoff=Math.min(12000,normal*2**piratePollFailures);
+    const delay=Math.max(backoff,pirateRetryAt-Date.now())+Math.random()*1050;
+    setTimeout(pollPirate,delay);
+  }
+}
+setTimeout(pollPirate,Math.random()*850);
 </script>
 </body>
 </html>
+
 
 
