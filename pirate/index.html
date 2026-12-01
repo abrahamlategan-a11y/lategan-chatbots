@@ -644,6 +644,24 @@ body{background:linear-gradient(180deg,#e8f9f1,#fffefa 58%)}.top{background:tran
 .manage-player-row .btn{min-height:38px}
 #managePlayersMessage{color:var(--muted);min-height:1.4em}
 #managePlayersReady{margin-top:10px}
+
+#pirateMemory{
+ position:fixed;z-index:18;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));
+ width:min(272px,calc(100% - 24px));display:grid;justify-items:end;gap:8px
+}
+#pirateMemory[hidden],#pirateMemory [hidden]{display:none}
+#memoryToggle{min-height:44px;padding:8px 15px;border:1px solid #30584c;border-radius:999px;background:#17463a;color:#fff;box-shadow:0 3px 12px #173b3040}
+#memoryPanel{width:100%;padding:11px;background:#f7fcfa;color:#17342c;border:1px solid #9cbfb3;border-radius:15px;box-shadow:0 6px 22px #173b3040}
+#memoryPanel header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#memoryPanel h3{margin:0;font-size:1rem}
+#memoryClose{min-width:36px;min-height:36px;padding:4px}
+#memoryProgress{margin:5px 0 7px;font-size:.84rem;color:#31584b}
+#memoryGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+#memoryGrid button{min-height:43px;padding:0;border:1px solid #26624f;border-radius:8px;background:#235445;color:white;font:bold 1.1rem system-ui}
+#memoryGrid button.flipped{background:#fff4d8;color:#263e33}
+#memoryGrid button.matched{background:#cce9dc}
+#memoryReplay{margin-top:7px}
+#pirateMemory button:focus-visible{outline:3px solid #8c4d14;outline-offset:2px}
 </style>
 </head>
 <body>
@@ -764,6 +782,15 @@ body{background:linear-gradient(180deg,#e8f9f1,#fffefa 58%)}.top{background:tran
   </div>
 
   <div id="playerView" style="display:none">
+    <aside id="pirateMemory" aria-label="Memory game" hidden>
+      <section id="memoryPanel" aria-labelledby="memoryTitle" hidden>
+        <header><h3 id="memoryTitle">Pirate pairs</h3><button class="btn" id="memoryClose" type="button" aria-label="Close memory game">×</button></header>
+        <p id="memoryProgress" role="status">0 of 6 pairs found</p>
+        <div id="memoryGrid"></div>
+        <button class="btn" id="memoryReplay" type="button" hidden>Play again</button>
+      </section>
+      <button class="btn" id="memoryToggle" type="button" aria-controls="memoryPanel" aria-expanded="false">🃏 Memory game</button>
+    </aside>
     <div class="grid2">
       <div class="panel">
         <div class="ph"><h2 id="playerTitle">Your treasure map</h2><div class="player-top-actions"><div class="controls" id="setupControls"><button class="btn" id="fillRandom">🎲 Shuffle board</button><button class="btn primary" id="lockBoard">🔒 Lock board</button></div><button class="btn danger" id="leaveGame">Leave game</button></div></div>
@@ -1668,7 +1695,110 @@ function renderTeacher(){
     }
   }
 }
+const memorySymbols=[
+  ["⚓","Anchor"],["🐚","Shell"],["🧭","Compass"],
+  ["💎","Gem"],["🗝️","Key"],["🦜","Parrot"]
+];
+const memoryDock=$("pirateMemory"),memoryToggle=$("memoryToggle"),memoryPanel=$("memoryPanel");
+const memoryGrid=$("memoryGrid"),memoryProgress=$("memoryProgress"),memoryReplay=$("memoryReplay");
+let memoryGameId=null,memoryDeck=[],memoryOpen=[],memoryMatched=new Set(),memoryFlipTimer;
+
+function setMemoryOpen(open){
+  memoryPanel.hidden=!open;
+  memoryToggle.setAttribute("aria-expanded",String(open));
+}
+function dealMemoryCards(){
+  clearTimeout(memoryFlipTimer);
+  memoryOpen=[];
+  memoryMatched.clear();
+  memoryReplay.hidden=true;
+  memoryProgress.textContent="0 of 6 pairs found";
+  memoryDeck=[...memorySymbols,...memorySymbols];
+  for(let i=memoryDeck.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [memoryDeck[i],memoryDeck[j]]=[memoryDeck[j],memoryDeck[i]];
+  }
+  memoryGrid.replaceChildren(...memoryDeck.map((_,index)=>{
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent="?";
+    button.setAttribute("aria-label",`Card ${index+1}, face down`);
+    button.onclick=()=>flipMemoryCard(index);
+    return button;
+  }));
+}
+function flipMemoryCard(index){
+  if(memoryDock.hidden||memoryPanel.hidden||memoryOpen.length===2||
+     memoryOpen.includes(index)||memoryMatched.has(index))return;
+  const card=memoryGrid.children[index];
+  const [symbol,name]=memoryDeck[index];
+  card.textContent=symbol;
+  card.setAttribute("aria-label",`Card ${index+1}, ${name}`);
+  card.classList.add("flipped");
+  memoryOpen.push(index);
+  if(memoryOpen.length<2)return;
+  const [first,second]=memoryOpen;
+  if(memoryDeck[first]===memoryDeck[second]){
+    for(const position of memoryOpen){
+      memoryMatched.add(position);
+      const matched=memoryGrid.children[position];
+      matched.classList.add("matched");
+      matched.setAttribute("aria-label",`Card ${position+1}, ${name}, matched`);
+    }
+    memoryOpen=[];
+    const pairs=memoryMatched.size/2;
+    memoryProgress.textContent=pairs===6?"All 6 pairs found!":`${pairs} of 6 pairs found`;
+    memoryReplay.hidden=pairs!==6;
+    return;
+  }
+  memoryFlipTimer=setTimeout(()=>{
+    for(const position of memoryOpen){
+      const unmatched=memoryGrid.children[position];
+      unmatched.textContent="?";
+      unmatched.classList.remove("flipped");
+      unmatched.setAttribute("aria-label",`Card ${position+1}, face down`);
+    }
+    memoryOpen=[];
+  },750);
+}
+function syncPirateMemory(){
+  const game=state?.game,player=state?.player;
+  if(game?.id!==memoryGameId){
+    memoryGameId=game?.id??null;
+    clearTimeout(memoryFlipTimer);
+    memoryDeck=[];
+    setMemoryOpen(false);
+  }
+  const waiting=game&&player&&!player.task&&!lastFeedback&&(
+    (game.status==="lobby"&&player.board_locked)||
+    ["running","ready","ready_chosen","choosing"].includes(game.status)
+  );
+  memoryDock.hidden=!waiting;
+  if(!waiting)setMemoryOpen(false);
+}
+memoryToggle.onclick=()=>{
+  if(memoryDock.hidden)return;
+  if(!memoryDeck.length)dealMemoryCards();
+  setMemoryOpen(memoryPanel.hidden);
+  if(!memoryPanel.hidden)memoryGrid.querySelector("button")?.focus();
+};
+$("memoryClose").onclick=()=>{
+  setMemoryOpen(false);
+  memoryToggle.focus();
+};
+memoryReplay.onclick=()=>{
+  dealMemoryCards();
+  memoryGrid.querySelector("button")?.focus();
+};
+memoryPanel.addEventListener("keydown",event=>{
+  if(event.key==="Escape"){
+    event.stopPropagation();
+    $("memoryClose").click();
+  }
+});
+
 function renderPlayer(){
+  syncPirateMemory();
   if(!state?.game)return;
   const g=state.game,p=state.player;
   updateGameBadge();
@@ -1880,7 +2010,7 @@ function renderAction(){
 function clearStudentGame(message=""){
   token="";
   sessionStorage.removeItem("pirate_join_token");
-  state=null;lastFeedback=null;setPirateConnection("");clearMathTimer();hideModal();
+  state=null;lastFeedback=null;syncPirateMemory();setPirateConnection("");clearMathTimer();hideModal();
   $("playerView").style.display="none";
   $("joinView").style.display="block";
   $("joinError").textContent=message;
@@ -2286,6 +2416,7 @@ setTimeout(pollPirate,Math.random()*850);
 </script>
 </body>
 </html>
+
 
 
 
