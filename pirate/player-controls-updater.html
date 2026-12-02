@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en-AU"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pirate performance and player controls updater</title>
+<title>Pirate Worker updater</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f2f6f5;color:#16352e;font:1rem/1.5 system-ui,sans-serif}
 main{max-width:790px;margin:2rem auto;padding:0 1rem}h1{margin-bottom:.4rem}
@@ -10,9 +10,10 @@ textarea,input{display:block;width:100%;margin:.35rem 0 .75rem;padding:.6rem;bor
 textarea{min-height:8rem}button{font:inherit;padding:.55rem .8rem;background:#155745;color:#fff;border:0;border-radius:.5rem;cursor:pointer}
 [hidden]{display:none!important}button:disabled{opacity:.5;cursor:default}a{color:#155745}
 </style>
-<main><h1>Pirate performance and player controls updater</h1>
+<main><h1>Pirate Worker updater</h1>
 <section>
 <p>Copy the current <strong>lategan-chatbot → Edit code → worker.js</strong> from Cloudflare into this box. Select <strong>Update Pirate Worker</strong>, then <strong>Copy updated Worker</strong>. Paste it into the Cloudflare editor and select <strong>Deploy</strong>.</p>
+<p>Includes Present rewards at 10% of active players’ unbanked cash, plus the existing player controls and polling fixes.</p>
 <label for="source">Current Worker code</label>
 <textarea id="source" spellcheck="false" autocomplete="off"></textarea>
 <button id="patch" type="button">Update Pirate Worker</button>
@@ -103,15 +104,46 @@ function patchStudentPolling(source) {
   return code.replace(/\n/g,newline);
 }
 
+function patchPiratePresents(source) {
+  const newline=source.includes("\r\n")?"\r\n":"\n";
+  const code=source.replace(/\r\n/g,"\n");
+  const marker="WITH present_reward(amount) AS MATERIALIZED";
+  if(code.includes(marker))return source;
+  const start=code.indexOf('          if(actionName==="present"){');
+  const end=code.indexOf("          }else{",start);
+  if(start<0||end<0||!code.slice(start,end).includes('bind(gift,target.id)')){
+    throw Error("Could not find the existing Pirate Present reward in the deployed Worker.");
+  }
+  const present=`          if(actionName==="present"){
+            // Calculate and award from the same snapshot of the game's cash.
+            const reward=await env.DB.prepare(\`
+              WITH present_reward(amount) AS MATERIALIZED (
+                SELECT MAX(0,CAST(ROUND(COALESCE(SUM(cash),0)/10.0) AS INTEGER))
+                FROM pirate_players WHERE game_id=? AND active=1
+              )
+              UPDATE pirate_players
+              SET cash=COALESCE(cash,0)+(SELECT amount FROM present_reward),updated_at=CURRENT_TIMESTAMP
+              WHERE id=? AND game_id=? AND active=1
+              RETURNING (SELECT amount FROM present_reward) AS amount
+            \`).bind(actor.game_id,target.id,actor.game_id).first();
+            await pirateCompleteQueueAction(
+              env,queueId,
+              reward
+                ? \`🎁 \${actor.display_name} gives \${target.display_name} $\${Number(reward.amount).toLocaleString()} cash.\`
+                : "🎁 Present skipped because the recipient left the game."
+            );
+`;
+  return (code.slice(0,start)+present+code.slice(end)).replace(/\n/g,newline);
+}
 const $ = id => document.getElementById(id);
 $("patch").onclick = () => {
   $("copy").disabled = $("output").hidden = true;
   $("output").value = "";
   try {
-    const code = patchStudentPolling(patchWorker($("source").value));
+    const code = patchPiratePresents(patchStudentPolling(patchWorker($("source").value)));
     $("output").value = code;
     $("copy").disabled = $("output").hidden = false;
-    $("status").textContent = code === $("source").value ? "Both Pirate updates are already in this Worker." : "Updated Worker ready to copy.";
+    $("status").textContent = code === $("source").value ? "Pirate updates are already in this Worker." : "Updated Worker ready to copy.";
   } catch (error) {
     $("status").textContent = error.message;
   }
@@ -127,4 +159,5 @@ $("copy").onclick = async () => {
   }
 };
 </script>
+
 
