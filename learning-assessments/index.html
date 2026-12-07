@@ -106,6 +106,7 @@ main:has(#writtenGrid:not([hidden])){max-width:1640px}
   <div class="plannerFilters"><label>Planner<select id="planOwner"></select></label><label>School year<input id="planYear" type="number" min="2000" max="2100" step="1" required></label><label>Subject<select id="planSubjectFilter"></select></label></div>
   <div class="row" style="margin-top:12px">
     <button type="button" id="refreshPlan">Refresh</button>
+    <button type="button" id="copyPlanYear" hidden>Copy to next year</button>
     <button type="button" id="sharePlan" hidden>Share planner</button>
     <button type="button" id="importPlan" hidden>Import assessments from this browser</button>
     <button type="button" id="recoverPlan">Recover browser assessments</button>
@@ -413,6 +414,12 @@ drawLibrary();
     $("recoverPlan").disabled = busy || revision==null;
     $("addPlan").disabled = busy || revision==null;
     $("refreshPlan").disabled = busy;
+    const sourceYear = Number(year.value);
+    const canCopy = revision!=null && year.checkValidity() && sourceYear<2100 &&
+      read().some(item=>item.year===sourceYear);
+    $("copyPlanYear").hidden = !canCopy;
+    $("copyPlanYear").disabled = busy;
+    if (canCopy) $("copyPlanYear").textContent = "Copy " + sourceYear + " to " + (sourceYear+1);
     $("sharePlan").hidden = revision==null || owner!==me;
     $("sharePlan").disabled = busy;
     const local = unimportedEntries();
@@ -484,6 +491,43 @@ drawLibrary();
   }
   $("planOwner").onchange = () => refresh(Number($("planOwner").value));
   $("refreshPlan").onclick = () => refresh();
+  function copyYearEntries(entries, sourceYear, targetYear) {
+    const signature = ({id,year,...details}) => JSON.stringify(
+      Object.keys(details).sort().map(key=>[key,details[key]])
+    );
+    const matching = new Map();
+    for (const item of entries.filter(item=>item.year===targetYear)) {
+      const key = signature(item);
+      matching.set(key,(matching.get(key)||0)+1);
+    }
+    const copies = [];
+    for (const item of entries.filter(item=>item.year===sourceYear)) {
+      const key = signature(item);
+      const count = matching.get(key)||0;
+      if (count) matching.set(key,count-1);
+      else copies.push({...item,id:crypto.randomUUID(),year:targetYear});
+    }
+    return copies;
+  }
+  $("copyPlanYear").onclick = async () => {
+    if (busy || revision==null || !year.checkValidity()) return;
+    const sourceYear = Number(year.value);
+    if (sourceYear>=2100) return;
+    const targetYear = sourceYear+1;
+    const entries = read();
+    const copies = copyYearEntries(entries,sourceYear,targetYear);
+    const status = $("planStatus");
+    try {
+      if (copies.length) await save([...entries,...copies]);
+      year.value = String(targetYear);
+      filter.value = "";
+      render();
+      updateControls();
+      status.textContent = copies.length
+        ? "Copied " + copies.length + (copies.length===1 ? " assessment" : " assessments") + " to " + targetYear + "."
+        : "All " + sourceYear + " assessments already have matching entries in " + targetYear + ".";
+    } catch (error) { status.textContent = "Could not copy the planner. " + error.message; }
+  };
   $("importPlan").onclick = async () => {
     if (owner!==me || busy) return;
     const ids = new Set(read().map(item=>item.id));
@@ -749,7 +793,9 @@ drawLibrary();
   }
   $("addPlan").onclick = () => open(null);
   $("cancelPlan").onclick = () => dialog.close();
-  year.onchange = filter.onchange = render;
+  year.addEventListener("input",updateControls);
+  year.onchange = () => { render(); updateControls(); };
+  filter.onchange = render;
   $("planForm").onsubmit = async event => {
     event.preventDefault();
     const title = $("planTitle").value.trim();
