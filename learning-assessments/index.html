@@ -109,7 +109,12 @@ main:has(#writtenGrid:not([hidden])){max-width:1640px}
     <button type="button" id="sharePlan" hidden>Share planner</button>
     <button type="button" id="importPlan" hidden>Import assessments from this browser</button>
     <button type="button" id="recoverPlan">Recover browser assessments</button>
+    </div>
+  <div class="banner noprint" id="planJoinBanner" hidden>
+    <strong>Shared planner invitation</strong>
+    <p id="planJoinHelp">Sign in above with your own Learning Hub teacher code to accept this invitation.</p>
     <button type="button" class="primary" id="joinPlan" hidden>Join shared planner</button>
+    <p id="planJoinStatus" role="status"></p>
   </div>
   <p id="planStatus" class="muted" role="status"></p>
   <div id="planTerms" tabindex="0" role="region" aria-label="Assessment planner grid"></div>
@@ -360,7 +365,11 @@ drawLibrary();
   const filter = $("planSubjectFilter");
   const dialog = $("planDialog");
   const thisYear = Number(new Intl.DateTimeFormat("en-AU", {year:"numeric",timeZone:"Australia/Perth"}).format());
-  year.value = thisYear;
+  const inviteParams = new URLSearchParams(location.search);
+  let inviteToken = inviteParams.get("plan_invite");
+  const invitedYear = Number(inviteParams.get("plan_year"));
+  const hasInvitedYear = Number.isInteger(invitedYear) && invitedYear>=2000 && invitedYear<=2100;
+  year.value = inviteToken && hasInvitedYear ? invitedYear : thisYear;
   let editing = null;
   let editYear;
   let editOwner;
@@ -370,7 +379,6 @@ drawLibrary();
   let revision;
   let cachedEntries = [];
   let busy = false;
-  const inviteToken = new URLSearchParams(location.search).get("plan_invite");
   const read = () => cachedEntries;
   let nextRender = 0;
 
@@ -411,7 +419,12 @@ drawLibrary();
     const ids = new Set(read().map(item=>item.id));
     $("importPlan").hidden = revision==null || owner!==me || !local.some(item=>!ids.has(item.id));
     $("importPlan").disabled = busy;
-    $("joinPlan").hidden = !inviteToken || !me || new URLSearchParams(location.search).get("plan_invite")!==inviteToken;
+    const canJoin = Boolean(inviteToken && assignmentCode && me);
+    $("planJoinBanner").hidden = !inviteToken;
+    $("planJoinHelp").textContent = canJoin
+      ? "Accept this invitation to open and edit your colleague’s planner."
+      : "Sign in above with your own Learning Hub teacher code to accept this invitation.";
+    $("joinPlan").hidden = !canJoin;
     $("joinPlan").disabled = busy;
   }
   function legacyEntries() {
@@ -448,11 +461,14 @@ drawLibrary();
           ? "Your account planner is empty. Saved assessments were found on this browser. Click Recover browser assessments to bring them across."
           : "Your account planner is empty. Use Recover browser assessments to check for older saved plans on this device.";
       }
+      return true;
     } catch (error) {
+      if (!assignmentCode || error.status===401) me = null;
       revision = null;
       cachedEntries = [];
       render();
       status.textContent = error.message;
+      return false;
     } finally { busy = false; updateControls(); }
   }
   async function save(entries) {
@@ -531,16 +547,35 @@ drawLibrary();
     dialog.showModal();
   };
   $("joinPlan").onclick = async () => {
-    if (busy || !confirm("Join this teacher’s planner as an editor?")) return;
-    $("joinPlan").disabled = true;
+    if (busy || !inviteToken || !assignmentCode || !me) return;
+    busy = true;
+    updateControls();
+    const status = $("planJoinStatus");
+    status.textContent = "Joining planner…";
+    let joined;
     try {
-      const joined = await teacherAssessment("plan_join",{token:inviteToken});
-      const url = new URL(location.href);
-      url.searchParams.delete("plan_invite");
-      history.replaceState(null,"",url);
-      await refresh(joined.owner_id);
-    } catch (error) { $("planStatus").textContent = error.message; }
-    finally { updateControls(); }
+      joined = await teacherAssessment("plan_join",{token:inviteToken});
+    } catch (error) {
+      status.textContent = error.status===404
+        ? "This invite expired, was replaced, or belongs to your own account. Ask the planner owner for a fresh link and open it with your own teacher sign-in."
+        : error.message;
+    } finally {
+      busy = false;
+      updateControls();
+    }
+    if (!joined) return;
+    if (hasInvitedYear) year.value = invitedYear;
+    if (!(await refresh(Number(joined.owner_id))) || owner!==Number(joined.owner_id)) {
+      status.textContent = "Access was added, but the planner could not open. Try again or select it from the Planner list.";
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.delete("plan_invite");
+    url.searchParams.delete("plan_year");
+    history.replaceState(null,"",url);
+    inviteToken = null;
+    $("planStatus").textContent = "Shared planner opened for " + year.value + ".";
+    updateControls();
   };
   const share = $("sharePlanDialog");
   async function shareAction(work) {
@@ -570,6 +605,7 @@ drawLibrary();
     const {token} = await teacherAssessment("plan_invite");
     const url = new URL(location.pathname,location.origin);
     url.searchParams.set("plan_invite",token);
+    if (year.checkValidity()) url.searchParams.set("plan_year",year.value);
     $("planInviteUrl").value = url.href;
     $("planInviteField").hidden = false;
     $("planInviteUrl").select();
@@ -770,3 +806,4 @@ drawLibrary();
   }
 })();
 </script></body></html>
+
