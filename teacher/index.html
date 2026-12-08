@@ -158,6 +158,8 @@ body.pti-warning .pti-wrapup{display:block}
 
 /* Teacher Hub palette themes */
 .theme-picker{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}
+.christmas-skin-setting{display:flex;align-items:center;gap:10px;margin-top:14px;font-weight:700;cursor:pointer}
+.christmas-skin-setting input{width:18px;height:18px;margin:0;accent-color:var(--green)}
 .theme-picker .theme-title{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#99a09c;font-weight:850;margin-bottom:9px}
 .theme-swatches{display:grid;grid-template-columns:repeat(6,24px);gap:8px}
 .theme-swatch{
@@ -279,7 +281,8 @@ body{background:#fffefa;color:#101b4b;font-family:"Trebuchet MS",ui-rounded,syst
 .hub-brand-link:focus-visible{outline:3px solid #75ddc6;outline-offset:4px}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
-<link rel="stylesheet" href="../assets/festive.css?v=1">
+<link rel="stylesheet" href="../assets/festive.css?v=1" id="lh-christmas-styles" media="not all">
+<script src="../assets/christmas-skin.js?v=1"></script>
 
 <style>
   .tile.class-bookshelf, .action.class-bookshelf {
@@ -410,6 +413,7 @@ body{background:#fffefa;color:#101b4b;font-family:"Trebuchet MS",ui-rounded,syst
 <details class="hub-home-group"><summary>Settings &amp; admin</summary><div class="tilegrid"><div class="tile clickable" data-go="students"><div class="tile-icon">◎</div><h3>Students</h3><p>Manage your roster, student codes and access.</p><div class="tile-foot"><span id="homeStudentCount">0</span> students · Open →</div></div><div class="tile"><h3>Class and Hub settings</h3><button class="btn add-class" id="addClassBtn">+ Add class</button><div class="theme-picker">
         <div class="theme-title">Hub colour</div>
         <div class="theme-swatches" id="themeSwatches"></div>
+        <label class="christmas-skin-setting"><input id="christmasSkinToggle" type="checkbox">Christmas skin</label>
       </div></div></div><div class="hub-master-card" id="hubMasterCard">
             <div class="hub-master-dot"></div>
             <div class="hub-master-copy">
