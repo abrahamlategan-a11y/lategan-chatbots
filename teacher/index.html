@@ -445,7 +445,8 @@ body{background:#fffefa;color:#101b4b;font-family:"Trebuchet MS",ui-rounded,syst
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="printCardsBtn">🖨 Print login cards</button><button class="btn primary" id="addStudentBtn">+ Add students</button></div>
       </div>
       <div class="panel">
-        <div class="panelhead"><h3>Students</h3></div>
+        <div class="panelhead"><h3>Students</h3><button type="button" class="btn" id="disableClassLogins" disabled>Disable all class logins</button></div>
+        <p id="classLoginStatus" role="status" hidden></p>
         <div style="overflow:auto">
           <table><thead><tr><th>Name</th><th>Class</th><th>Code</th><th>Status</th><th style="text-align:right">Access</th></tr></thead><tbody id="studentRows"></tbody></table>
         </div>
@@ -870,10 +871,52 @@ $("teacherCode").addEventListener("keydown",e=>{if(e.key==="Enter")login()});
 $("signOut").onclick=()=>{localStorage.removeItem("lategan_teacher_code");location.reload()};
 $("hubMasterToggle").onclick=toggleHubMasterLock;
 
-async function loadStudents(){
+let disablingClassLogins=false;
+
+$("disableClassLogins").onclick=async()=>{
+  const classId=activeClassId;
+  const cls=teacherClasses.find(c=>Number(c.id)===Number(classId));
+  if(!classId||!cls||disablingClassLogins)return;
+
+  const status=$("classLoginStatus");
+  disablingClassLogins=true;
+  $("disableClassLogins").disabled=true;
+  status.hidden=true;
+  let changed=0;
+  let total=0;
   try{
-    const d=await post({action:"teacher_list_students",teacher_code:teacherCode,class_id:activeClassId});
+    const d=await post({action:"teacher_list_students",teacher_code:teacherCode,class_id:classId});
+    if(classId!==activeClassId)return;
+    const activeStudents=(d.students||[]).filter(s=>s.active!==0);
+    total=activeStudents.length;
+    if(!total)return;
+    if(!confirm(`Disable ${total} active Student Hub login(s) for ${cls.name}? Saved chats are kept. You can restore access from the roster.`))return;
+    status.hidden=false;
+    status.textContent=`Disabling logins for ${cls.name}…`;
+    for(const student of activeStudents){
+      await post({action:"teacher_set_student_active",teacher_code:teacherCode,student_id:student.id,active:0});
+      changed++;
+    }
+    status.textContent=`Disabled ${changed} Student Hub login(s) for ${cls.name}.`;
+  }catch(e){
+    status.hidden=false;
+    status.textContent=total
+      ? `Confirmed ${changed} of ${total} logins disabled for ${cls.name}. Check the roster and retry for any still active.`
+      : `Could not load the roster for ${cls.name}. Try again.`;
+  }finally{
+    disablingClassLogins=false;
+    await loadStudents();
+  }
+};
+
+async function loadStudents(){
+  const classId=activeClassId;
+  $("disableClassLogins").disabled=true;
+  try{
+    const d=await post({action:"teacher_list_students",teacher_code:teacherCode,class_id:classId});
+    if(classId!==activeClassId)return;
     students=d.students||[];
+    $("disableClassLogins").disabled=disablingClassLogins||!classId||!students.some(s=>s.active!==0);
     $("homeStudentCount").textContent=students.filter(s=>s.active!==0).length;
     $("studentRows").innerHTML="";
     $("studentEmpty").style.display=students.length?"none":"block";
